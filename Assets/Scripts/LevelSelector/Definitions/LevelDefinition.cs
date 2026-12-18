@@ -26,5 +26,13 @@ namespace LevelSelector.Definitions
         [Header("Vorschau")]
         [Tooltip("Gegner, die im Loadout-Screen als Vorschau erscheinen (Klick zeigt ihre Werte).")]
         public List<EnemyConfig> enemyPreview = new();
+        
+        [Header("Research Points")]
+        [Tooltip("Faktor auf Basis- und Score-Belohnung (z. B. 1.5 für schwerere Missionen)")]
+        [Min(0f)] public float researchRewardMultiplier = 1f;
+        [Tooltip("Fester Zusatzbonus beim Erstabschluss")]
+        [Min(0)] public int bonusResearchPoints = 0;
+        [Tooltip("An: auch Wiederholungen geben Punkte (ResearchManager > Points Repeat Clear). Aus: nur der Erstabschluss.")]
+        public bool repeatableReward = false;
     }
 }

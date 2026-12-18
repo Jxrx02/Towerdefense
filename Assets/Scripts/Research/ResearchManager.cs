@@ -5,6 +5,7 @@ using System.IO;
 using System;
 using ScriptableObjects;
 using UnityEngine.UI;
+using LevelSelector.Definitions;
 
 namespace TowerDefense.Research
 {
@@ -430,23 +431,40 @@ namespace TowerDefense.Research
             NotifyChanged();
         }
 
-        /// <summary>
-        /// Belohnung nach einem gewonnenen Level: Grundwert (Erstabschluss höher als Wiederholung),
-        /// neue Quests und ein Bonus nach Score. Schreibt die Punkte gut.
-        /// </summary>
-        public ResearchReward AwardLevelReward(int score, bool firstClear, int newQuests)
+        /// <summary>Punkte für eine Quest: eigener Wert der Quest, sonst der globale Standard.</summary>
+        public int GetQuestPoints(LevelQuestDefinition quest)
         {
-            var reward = new ResearchReward
-            {
-                basePoints = firstClear ? pointsFirstClear : pointsRepeatClear,
-                questPoints = Mathf.Max(0, newQuests) * pointsPerNewQuest,
-                scorePoints = scorePerBonusPoint > 0 ? Mathf.Min(maxScoreBonusPoints, Mathf.Max(0, score) / scorePerBonusPoint) : 0
-            };
-
-            AddResearchPoints(reward.Total);
-            return reward;
+            return quest != null && quest.researchPoints >= 0 ? quest.researchPoints : pointsPerNewQuest;
         }
 
+        /// <summary>
+        /// Belohnung nach einem gewonnenen Level (einmal pro Levelabschluss, aufgerufen von LevelProgressManager.CompleteLevel).
+        ///   Erstabschluss  Basispunkte x Faktor des Levels + Bonus des Levels + Score-Bonus x Faktor
+        ///   Wiederholung   nur wenn das Level 'repeatableReward' hat (dann pointsRepeatClear x Faktor), sonst 0
+        ///   Quests         questPoints = Summe der neu abgeschlossenen Quests (jede Quest zählt nur einmal)
+        /// </summary>
+        public ResearchReward AwardLevelReward(int score, bool firstClear, int questPoints,
+            float multiplier = 1f, int bonus = 0, bool repeatable = false)
+        {
+            float factor = Mathf.Max(0f, multiplier);
+
+            int basePoints = firstClear ? pointsFirstClear : (repeatable ? pointsRepeatClear : 0);
+            int scorePoints = firstClear && scorePerBonusPoint > 0
+                ? Mathf.Min(maxScoreBonusPoints, Mathf.Max(0, score) / scorePerBonusPoint)
+                : 0;
+
+            var reward = new ResearchReward
+            {
+                basePoints = Mathf.RoundToInt(basePoints * factor) + (firstClear ? Mathf.Max(0, bonus) : 0),
+                questPoints = Mathf.Max(0, questPoints),
+                scorePoints = Mathf.RoundToInt(scorePoints * factor)
+            };
+
+            if (reward.Total > 0)
+                AddResearchPoints(reward.Total);
+
+            return reward;
+        }
         // ── Zurücksetzen ──────────────────────────────────────────
 
         private void OnResetButtonClicked()

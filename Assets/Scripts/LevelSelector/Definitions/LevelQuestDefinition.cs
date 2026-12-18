@@ -15,7 +15,11 @@ namespace LevelSelector.Definitions
         public string description;
 
         public List<QuestCondition> conditions = new();
-
+        
+        [Tooltip("Forschungspunkte für diese Quest. -1 = globaler Standard (ResearchManager).")]
+        public int researchPoints = -1;
+        
+        
         public bool IsCompleted(
             LevelLoadout loadout,
             LevelResult result)

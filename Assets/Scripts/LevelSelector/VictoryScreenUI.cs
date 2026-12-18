@@ -4,6 +4,7 @@ using LevelSelector.Definitions;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
+using TowerDefense.Research;  
 
 namespace TowerDefense
 {
@@ -75,7 +76,7 @@ namespace TowerDefense
         /// Wird einmal vom LevelManager aufgerufen. previousHighscore ist der Wert VOR LevelProgressManager.CompleteLevel
         /// (danach steht dort schon der neue Score). Speichert die XP und startet die Animation.
         /// </summary>
-        public void Show(LevelManager.ScoreBreakdown breakdown, int previousHighscore)
+        public void Show(LevelManager.ScoreBreakdown breakdown, int previousHighscore, ResearchReward reward = default)
         {
             if (_shown) return;
             _shown = true;
@@ -95,6 +96,14 @@ namespace TowerDefense
             txtHighscore.text = $"Highscore: {previousHighscore}";
             newRecordObject.SetActive(newRecord);
 
+            if (reward.Total > 0)
+            {
+                Text line = Instantiate(txtHighscore, txtHighscore.transform.parent);   // gleiche Schrift und Größe
+                line.text = Texts.Tree.ResearchReward(reward.Total);
+                line.color = UiColors.Gold;
+                line.fontStyle = FontStyle.Bold;
+            }
+            
             // Level-System
             PlayerProgressionDefinition definition = PlayerProgress.Definition;
             bool hasProgression = definition != null && definition.levels != null && definition.levels.Count > 0;

@@ -825,3 +825,59 @@ namespace TowerDefense
         }
     }
 }
+
+namespace TowerDefense
+{
+    /// <summary>Texte des Progression-Panels. Gleiches Muster wie die übrigen Abschnitte in Texts.cs.</summary>
+    public static partial class Texts
+    {
+        public static class Tree
+        {
+            // Filter
+            public static string All => T("All", "Alle");
+            public static string Weapons => T("Weapons", "Waffen");
+            public static string Perks => T("Perks", "Perks");
+            public static string Mutators => T("Mutators", "Mutatoren");
+
+            public static string Owned => T("Owned", "Im Besitz");
+            public static string Available => T("Available", "Verfügbar");
+            public static string Locked => T("Locked", "Gesperrt");
+            public static string New => T("New", "Neu");
+            public static string NewWithCount(int count) => F("New ({0})", "Neu ({0})", count);
+
+            // Detailansicht
+            public static string Requirements => T("Requirements", "Voraussetzungen");
+            public static string NeedsLevel(int level) => F("Hero level {0}", "Heldenstufe {0}", level);
+            public static string NeedsUnlock(string name) => F("Own {0}", "Besitze {0}", name);
+            public static string NoRequirements => T("None", "Keine");
+
+            public static string Cost(int cost) => cost > 0 ? Research.Cost(cost) : T("Free", "Kostenlos");
+            public static string Balance(int points) => F("You have {0} RP", "Du hast {0} FP", points);
+
+            public static string BuyButton(int cost) => cost > 0 ? Progression.BuyButton(cost) : T("Unlock", "Freischalten");
+            public static string Purchased => T("Purchased!", "Gekauft!");
+            public static string BuyInMenu => T("Available. Buy it in the progression panel (main menu).",
+                "Verfügbar. Kaufe es im Fortschritt-Panel (Hauptmenü).");
+
+            public static string StateOwned => T("Owned", "Im Besitz");
+            public static string StateAvailable => T("Available", "Verfügbar");
+            public static string StateLocked => T("Locked", "Gesperrt");
+
+            public static string Equipped => T("Equipped", "Ausgerüstet");
+            public static string NotEquipped => T("Not equipped", "Nicht ausgerüstet");
+            public static string Active => T("Active", "Aktiv");
+            public static string NotActive => T("Not active", "Nicht aktiv");
+
+            // Tree
+            public static string Center => T("Center", "Zentrieren");
+            public static string TreeHint => T("Drag: move   Wheel: zoom   Shift+Wheel: sideways",
+                "Ziehen: bewegen   Mausrad: Zoom   Umschalt+Mausrad: seitwärts");
+            public static string NoMatches => T("No unlocks match the filters.", "Keine Freischaltungen passen zu den Filtern.");
+            public static string LevelUp(int level) => F("LEVEL UP!  Level {0}", "STUFE ERREICHT!  Stufe {0}", level);
+            public static string NextLevel => T("Next", "Nächste");
+
+            public static string ResearchReward(int points) =>
+                F("+{0} research points", "+{0} Forschungspunkte", points);
+        }
+    }
+}

@@ -24,9 +24,7 @@ namespace TowerDefense
                 PlayerPrefs.Save();
                 Debug.Log("Level " + nextLevel + " freigeschaltet!");
             }
-
-            ResearchManager.Instance.researchPoints++;
-            ResearchManager.Instance.SaveResearchData();
+            
         }
         
     }

@@ -267,7 +267,17 @@ namespace LevelSelector
 
             return button;
         }
-
+        
+        private static int Rank(UnityEngine.Object content)
+        {
+            switch (PlayerProgress.GetState(content))
+            {
+                case UnlockState.Locked: return 2;
+                case UnlockState.Purchasable: return 1;
+                default: return 0;
+            }
+        }
+        
         /// <summary>
         /// Freigeschaltete Inhalte zuerst (Reihenfolge der LevelDefinition bleibt), gesperrte dahinter nach
         /// Freischalt-Level. OrderBy ist stabil, gleiche Ränge behalten also ihre Reihenfolge.
@@ -291,15 +301,7 @@ namespace LevelSelector
         {
             List<WeaponDefinition> ordered = Ordered(
                 currentLevel.availableWeapons,
-                w =>
-                {
-                    switch (PlayerProgress.GetWeaponState(w))
-                    {
-                        case UnlockState.Locked: return 2;
-                        case UnlockState.Purchasable: return 1;
-                        default: return 0;
-                    }
-                },
+                w => Rank(w),
                 w => PlayerProgress.GetUnlockLevel(w),
                 2);
 
@@ -318,9 +320,9 @@ namespace LevelSelector
         {
             List<PerkDefinition> ordered = Ordered(
                 currentLevel.availablePerks,
-                p => PlayerProgress.IsPerkUnlocked(p) ? 0 : 1,
+                p => Rank(p),
                 p => PlayerProgress.GetUnlockLevel(p),
-                1);
+                2);
 
             foreach (PerkDefinition perk in ordered)
             {
@@ -328,10 +330,7 @@ namespace LevelSelector
                 if (button == null) continue;
 
                 button.SetupPerk(perk, perkButtons.Count, colorPerk, OnPerkSelected);
-
-                bool locked = !PlayerProgress.IsPerkUnlocked(perk);
-                button.SetAvailability(locked ? UnlockState.Locked : UnlockState.Unlocked,
-                    Texts.Progression.LevelBadge(PlayerProgress.GetUnlockLevel(perk)), DetailFont);
+                button.SetAvailability(PlayerProgress.GetState(perk), PlayerProgress.GetBadge(perk), DetailFont);
 
                 perkButtons.Add(button);
             }
@@ -341,9 +340,9 @@ namespace LevelSelector
         {
             List<MutatorDefinition> ordered = Ordered(
                 currentLevel.availableMutators,
-                m => PlayerProgress.IsMutatorUnlocked(m) ? 0 : 1,
+                m => Rank(m),
                 m => PlayerProgress.GetUnlockLevel(m),
-                1);
+                2);
 
             foreach (MutatorDefinition mutator in ordered)
             {
@@ -351,10 +350,7 @@ namespace LevelSelector
                 if (button == null) continue;
 
                 button.SetupMutator(mutator, mutatorButtons.Count, colorMutator, OnMutatorSelected);
-
-                bool locked = !PlayerProgress.IsMutatorUnlocked(mutator);
-                button.SetAvailability(locked ? UnlockState.Locked : UnlockState.Unlocked,
-                    Texts.Progression.LevelBadge(PlayerProgress.GetUnlockLevel(mutator)), DetailFont);
+                button.SetAvailability(PlayerProgress.GetState(mutator), PlayerProgress.GetBadge(mutator), DetailFont);
 
                 mutatorButtons.Add(button);
             }
@@ -364,13 +360,7 @@ namespace LevelSelector
         private void ApplyWeaponOverlay(LoadoutSelectionButton button)
         {
             WeaponDefinition weapon = button.GetWeapon();
-            UnlockState state = PlayerProgress.GetWeaponState(weapon);
-
-            string badge = state == UnlockState.Locked
-                ? Texts.Progression.LevelBadge(PlayerProgress.GetUnlockLevel(weapon))
-                : state == UnlockState.Purchasable ? Texts.Research.Cost(weapon.purchaseCost) : "";
-
-            button.SetAvailability(state, badge, DetailFont);
+            button.SetAvailability(PlayerProgress.GetWeaponState(weapon), PlayerProgress.GetBadge(weapon), DetailFont);
         }
 
         private void BuildQuestUI()
@@ -463,17 +453,18 @@ namespace LevelSelector
                 {
                     string negative = ColorUtility.ToHtmlStringRGB(negativeColor);
                     ShowDetails(weapon.icon, $"{type} ({Texts.Common.Locked.ToLowerInvariant()})", weapon.weaponName,
-                        $"{body}\n\n<color=#{negative}>{Texts.Progression.UnlocksAtLevel(PlayerProgress.GetUnlockLevel(weapon))}</color>",
+                        $"{body}\n\n<color=#{negative}>{PlayerProgress.DescribeLock(weapon)}</color>",
                         "", dimColor, true);
                     return;
                 }
 
                 case UnlockState.Purchasable:
                 {
+                    int cost = PlayerProgress.GetCost(weapon);
                     bool affordable = PlayerProgress.CanAffordWeapon(weapon);
                     string info = affordable
                         ? Texts.Research.Points(PlayerProgress.PointsBalance)
-                        : Texts.Progression.NotEnoughPoints(weapon.purchaseCost - PlayerProgress.PointsBalance);
+                        : Texts.Progression.NotEnoughPoints(cost - PlayerProgress.PointsBalance);
 
                     ShowDetails(weapon.icon, type, weapon.weaponName,
                         $"{body}\n\n{Texts.Progression.WeaponPurchaseHint}", info,
@@ -498,7 +489,7 @@ namespace LevelSelector
             btnDetailBuy.interactable = affordable;
 
             if (txtDetailBuy != null)
-                txtDetailBuy.text = Texts.Progression.BuyButton(weapon.purchaseCost);
+                txtDetailBuy.text = Texts.Progression.BuyButton(PlayerProgress.GetCost(weapon));
         }
 
         private void HideBuy()
@@ -538,7 +529,7 @@ namespace LevelSelector
             {
                 string hex = ColorUtility.ToHtmlStringRGB(negativeColor);
                 ShowDetails(perk.icon, $"{Texts.Progression.Kind(UnlockKind.Perk)} ({Texts.Common.Locked.ToLowerInvariant()})", perk.perkName,
-                    $"{perk.description}\n\n<color=#{hex}>{Texts.Progression.UnlocksAtLevel(PlayerProgress.GetUnlockLevel(perk))}</color>",
+                    $"{perk.description}\n\n<color=#{hex}>{PlayerProgress.DescribeLock(perk)}</color>",
                     "", dimColor);
                 return;
             }
@@ -576,7 +567,7 @@ namespace LevelSelector
             {
                 string hex = ColorUtility.ToHtmlStringRGB(negativeColor);
                 ShowDetails(mutator.icon, $"{Texts.Progression.Kind(UnlockKind.Mutator)} ({Texts.Common.Locked.ToLowerInvariant()})", mutator.mutatorName,
-                    $"{mutator.description}\n\n<color=#{hex}>{Texts.Progression.UnlocksAtLevel(PlayerProgress.GetUnlockLevel(mutator))}</color>",
+                    $"{mutator.description}\n\n<color=#{hex}>{PlayerProgress.DescribeLock(mutator)}</color>",
                     "", dimColor);
                 return;
             }
@@ -731,8 +722,7 @@ namespace LevelSelector
 
         // ── Letztes Loadout merken ────────────────────────────────
 
-        private string MemoryKey => "last_loadout_" + currentLevel.levelIndex;
-
+        private string MemoryKey => LoadoutMemory.Key(currentLevel.levelIndex);
         private void SaveMemory()
         {
             LevelLoadout loadout = LevelLoadoutManager.Instance.CurrentLoadout;

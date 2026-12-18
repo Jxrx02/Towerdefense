@@ -1,6 +1,7 @@
 using UnityEngine.Rendering.Universal;
 using LevelSelector;
 using LevelSelector.Definitions;
+using TowerDefense.Research;
 
 namespace TowerDefense
 {
@@ -533,20 +534,20 @@ namespace TowerDefense
             );
 
             Debug.Log(BuildScoreMultiplierDebug());
-            
-            ShowVictory(breakdown, previousHighscore);
+            ResearchReward reward = LevelProgressManager.Instance.CompleteLevel(result, levelDefinition);
 
+            ShowVictory(breakdown, previousHighscore, reward);
         }
-        private void ShowVictory(ScoreBreakdown breakdown, int previousHighscore)
+        private void ShowVictory(ScoreBreakdown breakdown, int previousHighscore, ResearchReward reward = default)
         {
             GameOver = true;
- 
+
             VictoryScreenUI ui = endScreen != null ? endScreen.GetComponent<VictoryScreenUI>() : null;
- 
+
             if (ui != null)
-                ui.Show(breakdown, previousHighscore);   // speichert XP, zeigt Level-Ups und neue Perks
+                ui.Show(breakdown, previousHighscore, reward);
             else if (endScreen != null)
-                endScreen.SetActive(true);               // altes Verhalten, falls das neue Canvas fehlt
+                endScreen.SetActive(true);
         }
         
         

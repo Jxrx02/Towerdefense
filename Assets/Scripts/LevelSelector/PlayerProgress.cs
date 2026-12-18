@@ -10,12 +10,13 @@ namespace LevelSelector
     /// <summary>
     /// Laufzeit-Zustand der Spielerprogression.
     ///
-    ///   XP / Heldenlevel   gespeichert im Savegame des LevelProgressManager (playerXp)
-    ///   Freischaltung      abgeleitet aus dem Heldenlevel und der PlayerProgressionDefinition (keine zweite Datenhaltung)
-    ///   Besitz (Waffen)    gespeichert im Savegame (ownedWeapons), bezahlt mit Forschungspunkten
+    ///   XP / Heldenlevel   gespeichert im LevelProgressManager (playerXp)
+    ///   Verfügbarkeit      Heldenstufe (PlayerProgressionDefinition.levels) UND alle Voraussetzungen (nodeSettings.requires)
+    ///   Besitz             gekauft mit Forschungspunkten (Waffen: ownedWeapons, Perks/Mutatoren: ownedContent), Preis 0 = kostenlos
+    ///   Ausrüstung         bleibt im LevelLoadoutManager (CurrentLoadout), hier wird nur gelesen
     ///
-    /// Perks, Waffen und Mutatoren, die in keiner Stufe der Progression stehen, sind immer freigeschaltet.
-    /// Eine Waffe ist nutzbar (Owned), wenn sie freigeschaltet ist UND (kostenlos oder gekauft).
+    /// Zustand eines Inhalts: Locked (Stufe oder Voraussetzung fehlt), Purchasable (verfügbar, noch nicht gekauft), Owned.
+    /// Eine eigene Verwaltung für das Loadout gibt es nicht.
     /// </summary>
     public static class PlayerProgress
     {
@@ -29,16 +30,24 @@ namespace LevelSelector
             public float Fraction => isMax ? 1f : (xpForNext > 0 ? Mathf.Clamp01((float)xpIntoLevel / xpForNext) : 1f);
         }
 
+        public struct Requirement
+        {
+            public string text;
+            public bool met;
+        }
+
         private static PlayerProgressionDefinition _definition;
+        private static ProgressionTree _tree;
         private static bool _loaded;
 
-        /// <summary>XP oder Besitz haben sich geändert (XP erhalten, Waffe gekauft, Reset). UIs aktualisieren sich daraufhin.</summary>
+        /// <summary>XP, Besitz oder Forschungspunkte haben sich geändert. UIs aktualisieren sich daraufhin.</summary>
         public static event Action Changed;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void ResetStatics()   // nötig, falls "Domain Reload" aus ist
         {
             _definition = null;
+            _tree = null;
             _loaded = false;
             Changed = null;
         }
@@ -57,6 +66,9 @@ namespace LevelSelector
                 return _definition;
             }
         }
+
+        /// <summary>Baum aus der Definition (einmal gebaut). Die Struktur ändert sich zur Laufzeit nicht.</summary>
+        public static ProgressionTree Tree => _tree ??= ProgressionTree.Build(Definition);
 
         public static bool HasProgression =>
             Definition != null && Definition.levels != null && Definition.levels.Count > 0;
@@ -98,119 +110,273 @@ namespace LevelSelector
 
         public static int CurrentLevel => Evaluate(TotalXp).level;
 
-        // ── Freischaltung (aus dem Level abgeleitet) ──────────────
+        /// <summary>Zum Testen: XP zurücksetzen. Käufe bleiben erhalten.</summary>
+        public static void ResetXp()
+        {
+            LevelProgressManager.ResetPlayerXp();
+            Changed?.Invoke();
+        }
 
-        /// <summary>Stufe, ab der der Inhalt verfügbar ist. 0 = steht in keiner Stufe (immer verfügbar).</summary>
+        // ── Stufe, Preis, Voraussetzungen ─────────────────────────
+
+        /// <summary>Stufe, ab der der Inhalt verfügbar ist. 0 = steht in keiner Stufe (von Beginn an).</summary>
         public static int GetUnlockLevel(PerkDefinition perk) => FindUnlockLevel(perk);
         public static int GetUnlockLevel(MutatorDefinition mutator) => FindUnlockLevel(mutator);
         public static int GetUnlockLevel(WeaponDefinition weapon) => FindUnlockLevel(weapon);
 
-        public static bool IsPerkUnlocked(PerkDefinition perk) => IsUnlockedAt(FindUnlockLevel(perk));
-        public static bool IsMutatorUnlocked(MutatorDefinition mutator) => IsUnlockedAt(FindUnlockLevel(mutator));
-        public static bool IsWeaponUnlocked(WeaponDefinition weapon) => IsUnlockedAt(FindUnlockLevel(weapon));
-
-        private static bool IsUnlockedAt(int unlockLevel) => unlockLevel == 0 || unlockLevel <= CurrentLevel;
-
         private static int FindUnlockLevel(UnityEngine.Object content)
         {
-            PlayerProgressionDefinition def = Definition;
-            if (def == null || content == null) return 0;
+            return Definition != null && content != null ? Definition.GetUnlockLevel(content) : 0;
+        }
 
-            for (int i = 0; i < def.levels.Count; i++)
+        /// <summary>Preis in Forschungspunkten: nodeSettings, sonst WeaponDefinition.purchaseCost bzw. Standardpreis. 0 = kostenlos.</summary>
+        public static int GetCost(UnityEngine.Object content)
+        {
+            ProgressionNodeSettings settings = Definition != null ? Definition.GetSettings(content) : null;
+
+            if (settings != null && settings.researchCost >= 0)
+                return settings.researchCost;
+
+            switch (content)
             {
-                ProgressionLevel level = def.levels[i];
+                case WeaponDefinition weapon: return Mathf.Max(0, weapon.purchaseCost);
+                case MutatorDefinition _: return Definition != null ? Definition.defaultMutatorCost : 0;
+                case PerkDefinition _: return Definition != null ? Definition.defaultPerkCost : 0;
+                default: return 0;
+            }
+        }
 
-                if (level.unlockPerk == content ||
-                    ContainsReference(level.unlockWeapons, content) ||
-                    ContainsReference(level.unlockMutators, content))
-                    return i + 1;
+        public static string KeyOf(UnityEngine.Object content)
+        {
+            if (content is WeaponDefinition) return "Weapon:" + content.name;
+            if (content is MutatorDefinition) return "Mutator:" + content.name;
+            return "Perk:" + content.name;
+        }
+
+        private static bool IsPurchased(UnityEngine.Object content)
+        {
+            return content is WeaponDefinition weapon
+                ? LevelProgressManager.IsWeaponPurchased(weapon.name)
+                : LevelProgressManager.IsContentPurchased(KeyOf(content));
+        }
+
+        // ── Zustand ───────────────────────────────────────────────
+
+        public static UnlockState GetState(UnityEngine.Object content) => StateOf(content, CurrentLevel, 0);
+
+        public static UnlockState GetState(ProgressionUnlock unlock) => GetState(unlock.definition);
+
+        private static UnlockState StateOf(UnityEngine.Object content, int heroLevel, int depth)
+        {
+            if (content == null || depth > 24)   // Tiefe schützt vor Zyklen in den Voraussetzungen
+                return UnlockState.Locked;
+
+            if (heroLevel < FindUnlockLevel(content))
+                return UnlockState.Locked;
+
+            ProgressionNodeSettings settings = Definition != null ? Definition.GetSettings(content) : null;
+
+            if (settings != null && settings.requires != null)
+            {
+                foreach (ScriptableObject requirement in settings.requires)
+                    if (requirement != null && StateOf(requirement, heroLevel, depth + 1) != UnlockState.Owned)
+                        return UnlockState.Locked;
             }
 
-            return 0;
+            return GetCost(content) <= 0 || IsPurchased(content) ? UnlockState.Owned : UnlockState.Purchasable;
         }
 
-        private static bool ContainsReference<T>(List<T> list, UnityEngine.Object content) where T : UnityEngine.Object
+        /// <summary>Perk/Mutator/Waffe ist verfügbar (Stufe und Voraussetzungen erfüllt).</summary>
+        public static bool IsPerkAvailable(PerkDefinition perk) => GetState(perk) != UnlockState.Locked;
+        public static bool IsMutatorAvailable(MutatorDefinition mutator) => GetState(mutator) != UnlockState.Locked;
+        public static bool IsWeaponUnlocked(WeaponDefinition weapon) => GetState(weapon) != UnlockState.Locked;
+
+        /// <summary>Im Besitz und damit im Loadout nutzbar.</summary>
+        public static bool IsPerkUnlocked(PerkDefinition perk) => GetState(perk) == UnlockState.Owned;
+        public static bool IsMutatorUnlocked(MutatorDefinition mutator) => GetState(mutator) == UnlockState.Owned;
+        public static bool IsWeaponOwned(WeaponDefinition weapon) => GetState(weapon) == UnlockState.Owned;
+        public static UnlockState GetWeaponState(WeaponDefinition weapon) => GetState(weapon);
+
+        /// <summary>Fehlende und erfüllte Voraussetzungen für die Detailansicht.</summary>
+        public static List<Requirement> GetRequirements(UnityEngine.Object content)
         {
-            if (list == null) return false;
+            var list = new List<Requirement>();
+            if (content == null) return list;
 
-            foreach (T item in list)
-                if (item == content) return true;
+            int level = FindUnlockLevel(content);
+            if (level > 1)
+                list.Add(new Requirement { text = Texts.Tree.NeedsLevel(level), met = CurrentLevel >= level });
 
-            return false;
+            ProgressionNodeSettings settings = Definition != null ? Definition.GetSettings(content) : null;
+
+            if (settings != null && settings.requires != null)
+            {
+                foreach (ScriptableObject requirement in settings.requires)
+                {
+                    if (requirement == null) continue;
+
+                    list.Add(new Requirement
+                    {
+                        text = Texts.Tree.NeedsUnlock(Describe(requirement).name),
+                        met = GetState(requirement) == UnlockState.Owned
+                    });
+                }
+            }
+
+            return list;
         }
 
-        // ── Besitz (Waffen) ───────────────────────────────────────
-
-        public static bool IsWeaponOwned(WeaponDefinition weapon)
+        /// <summary>Kurzer Hinweis auf Kachel oder Badge ("LV 3", "5 RP").</summary>
+        public static string GetBadge(UnityEngine.Object content)
         {
-            if (weapon == null || !IsWeaponUnlocked(weapon))
-                return false;
+            switch (GetState(content))
+            {
+                case UnlockState.Purchasable:
+                    return Texts.Research.Cost(GetCost(content));
 
-            return weapon.purchaseCost <= 0 || LevelProgressManager.IsWeaponPurchased(weapon.name);
+                case UnlockState.Locked:
+                    int level = FindUnlockLevel(content);
+                    return level > CurrentLevel ? Texts.Progression.LevelBadge(level) : Texts.Common.Locked.ToUpperInvariant();
+
+                default:
+                    return "";
+            }
         }
 
-        public static UnlockState GetWeaponState(WeaponDefinition weapon)
+        /// <summary>Warum ein Inhalt noch nicht nutzbar ist (erste offene Voraussetzung).</summary>
+        public static string DescribeLock(UnityEngine.Object content)
         {
-            if (!IsWeaponUnlocked(weapon)) return UnlockState.Locked;
-            return IsWeaponOwned(weapon) ? UnlockState.Owned : UnlockState.Purchasable;
+            UnlockState state = GetState(content);
+
+            if (state == UnlockState.Purchasable)
+                return Texts.Tree.BuyInMenu;
+
+            foreach (Requirement requirement in GetRequirements(content))
+                if (!requirement.met) return requirement.text;
+
+            return "";
         }
 
-        /// <summary>Forschungspunkte, mit denen Waffen bezahlt werden (dasselbe Konto wie die Forschung).</summary>
+        // ── Kauf ──────────────────────────────────────────────────
+
+        /// <summary>Forschungspunkte, mit denen Inhalte bezahlt werden (dasselbe Konto wie die Forschung).</summary>
         public static int PointsBalance =>
             ResearchManager.Instance != null ? ResearchManager.Instance.researchPoints : 0;
 
         public static bool CanAffordWeapon(WeaponDefinition weapon) =>
-            weapon != null && PointsBalance >= weapon.purchaseCost;
+            weapon != null && PointsBalance >= GetCost(weapon);
+
+        public static PurchaseResult TryPurchaseWeapon(WeaponDefinition weapon) => TryPurchase(weapon);
 
         /// <summary>
-        /// Kauft eine freigeschaltete Waffe. Der Besitz wird zuerst gespeichert, dann werden die Punkte abgezogen,
-        /// damit bei einem Abbruch dazwischen nie bezahlt wird, ohne die Waffe zu besitzen.
+        /// Kauft einen verfügbaren Inhalt. Der Besitz wird zuerst gespeichert, dann werden die Punkte abgezogen,
+        /// damit bei einem Abbruch dazwischen nie bezahlt wird, ohne den Inhalt zu besitzen.
         /// </summary>
-        public static PurchaseResult TryPurchaseWeapon(WeaponDefinition weapon)
+        public static PurchaseResult TryPurchase(UnityEngine.Object content)
         {
-            if (weapon == null) return PurchaseResult.Unavailable;
-            if (!IsWeaponUnlocked(weapon)) return PurchaseResult.Locked;
-            if (IsWeaponOwned(weapon)) return PurchaseResult.AlreadyOwned;
+            if (content == null) return PurchaseResult.Unavailable;
+
+            UnlockState state = GetState(content);
+            if (state == UnlockState.Locked) return PurchaseResult.Locked;
+            if (state == UnlockState.Owned) return PurchaseResult.AlreadyOwned;
 
             ResearchManager research = ResearchManager.Instance;
             if (research == null || LevelProgressManager.Instance == null) return PurchaseResult.Unavailable;
 
-            if (!research.CanAffordResearch(weapon.purchaseCost)) return PurchaseResult.NotEnoughPoints;
+            int cost = GetCost(content);
+            if (!research.CanAffordResearch(cost)) return PurchaseResult.NotEnoughPoints;
 
-            LevelProgressManager.MarkWeaponPurchased(weapon.name);
-            research.SpendResearchPoints(weapon.purchaseCost);
+            if (content is WeaponDefinition weapon)
+                LevelProgressManager.MarkWeaponPurchased(weapon.name);
+            else
+                LevelProgressManager.MarkContentPurchased(KeyOf(content));
+
+            research.SpendResearchPoints(cost);
 
             Changed?.Invoke();
             return PurchaseResult.Success;
         }
 
+        // ── NEW ───────────────────────────────────────────────────
+
+        /// <summary>Verfügbar, aber vom Spieler noch nicht angesehen.</summary>
+        public static bool IsNew(UnityEngine.Object content)
+        {
+            return GetState(content) != UnlockState.Locked && !LevelProgressManager.IsUnlockSeen(KeyOf(content));
+        }
+
+        public static void MarkSeen(UnityEngine.Object content)
+        {
+            LevelProgressManager.MarkUnlockSeen(KeyOf(content));
+        }
+
+        /// <summary>
+        /// Einmalig pro Savegame: alles, was schon verfügbar ist, gilt als gesehen. Sonst wäre beim ersten Start
+        /// mit dem neuen System alles "NEW".
+        /// </summary>
+        public static void EnsureSeenInitialized()
+        {
+            if (!HasProgression || LevelProgressManager.Instance == null || LevelProgressManager.SeenInitialized)
+                return;
+
+            foreach (ProgressionNode node in Tree.nodes)
+                if (GetState(node.Content) != UnlockState.Locked)
+                    LevelProgressManager.MarkUnlockSeen(KeyOf(node.Content), false);
+
+            LevelProgressManager.FinishSeenInitialization();
+        }
+
+        // ── Ausrüstung (Quelle: Loadout) ──────────────────────────
+
+        /// <summary>
+        /// Waffe ausgerüstet bzw. Perk/Mutator aktiv. Maßgeblich ist das aktuelle Loadout des LevelLoadoutManager.
+        /// Gibt es keins, wird das zuletzt gespeicherte Loadout des zuletzt gespielten Levels gelesen.
+        /// </summary>
+        public static bool IsEquipped(UnityEngine.Object content)
+        {
+            LevelLoadout loadout = LevelLoadoutManager.Instance != null ? LevelLoadoutManager.Instance.CurrentLoadout : null;
+
+            if (loadout != null)
+            {
+                switch (content)
+                {
+                    case WeaponDefinition weapon: return loadout.weapon == weapon;
+                    case PerkDefinition perk: return loadout.HasPerk(perk);
+                    case MutatorDefinition mutator: return loadout.HasMutator(mutator);
+                    default: return false;
+                }
+            }
+
+            return LoadoutMemory.Contains(OverworldSession.LastLevelIndex, content);
+        }
+
         // ── Beschreibung für die UI ───────────────────────────────
+
+        public static ProgressionUnlock Describe(UnityEngine.Object content)
+        {
+            switch (content)
+            {
+                case PerkDefinition perk: return Describe(perk);
+                case MutatorDefinition mutator: return Describe(mutator);
+                case WeaponDefinition weapon: return Describe(weapon);
+                default: return default;
+            }
+        }
 
         public static ProgressionUnlock Describe(PerkDefinition perk) =>
             new ProgressionUnlock(UnlockKind.Perk, perk, perk.perkName, perk.description, perk.icon,
-                FindUnlockLevel(perk), perk.ScoreMultiplier, 0);
+                FindUnlockLevel(perk), perk.ScoreMultiplier, GetCost(perk));
 
         public static ProgressionUnlock Describe(MutatorDefinition mutator) =>
             new ProgressionUnlock(UnlockKind.Mutator, mutator, mutator.mutatorName, mutator.description, mutator.icon,
-                FindUnlockLevel(mutator), mutator.ScoreMultiplier, 0);
+                FindUnlockLevel(mutator), mutator.ScoreMultiplier, GetCost(mutator));
 
         public static ProgressionUnlock Describe(WeaponDefinition weapon) =>
             new ProgressionUnlock(UnlockKind.Weapon, weapon, weapon.weaponName,
                 Texts.Progression.WeaponDescription(weapon.passiveDescription, weapon.activeDescription), weapon.icon,
-                FindUnlockLevel(weapon), 1f, weapon.purchaseCost);
+                FindUnlockLevel(weapon), 1f, GetCost(weapon));
 
-        /// <summary>Zustand eines beliebigen Inhalts (Perk/Mutator: Locked oder Unlocked, Waffe: Locked, Purchasable, Owned).</summary>
-        public static UnlockState GetState(ProgressionUnlock unlock)
-        {
-            switch (unlock.kind)
-            {
-                case UnlockKind.Weapon: return GetWeaponState((WeaponDefinition)unlock.definition);
-                case UnlockKind.Mutator: return IsMutatorUnlocked((MutatorDefinition)unlock.definition) ? UnlockState.Unlocked : UnlockState.Locked;
-                default: return IsPerkUnlocked((PerkDefinition)unlock.definition) ? UnlockState.Unlocked : UnlockState.Locked;
-            }
-        }
-
-        /// <summary>Alles, was mit genau dieser Stufe freigeschaltet wird (Perk, Mutatoren, Waffen).</summary>
+        /// <summary>Alles, was mit genau dieser Stufe verfügbar wird (Perk, Mutatoren, Waffen).</summary>
         public static List<ProgressionUnlock> GetUnlocksAtLevel(int level)
         {
             var result = new List<ProgressionUnlock>();
@@ -235,7 +401,7 @@ namespace LevelSelector
             return result;
         }
 
-        /// <summary>Nächster Inhalt oberhalb der aktuellen Stufe (für die Vorschau neben dem Balken).</summary>
+        /// <summary>Nächster Inhalt oberhalb der aktuellen Stufe.</summary>
         public static bool GetNextUnlock(int currentLevel, out ProgressionUnlock unlock)
         {
             unlock = default;
@@ -255,13 +421,6 @@ namespace LevelSelector
             }
 
             return false;
-        }
-
-        /// <summary>Zum Testen: XP zurücksetzen. Gekaufte Waffen bleiben erhalten.</summary>
-        public static void ResetXp()
-        {
-            LevelProgressManager.ResetPlayerXp();
-            Changed?.Invoke();
         }
     }
 }
